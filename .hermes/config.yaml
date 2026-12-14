@@ -1,0 +1,50 @@
+# Hermes config for the Hermes ECG Doc.
+# Used when HERMES_HOME points at this folder (scripts/hermes.ps1 does that).
+# Only this file is committed: .env, sessions, logs and state stay local (see .gitignore).
+# Hermes version: v1.0.4 (git tag), cloned outside the project, with its own Python 3.14 venv.
+
+model:
+  provider: gemini
+  default: gemini-4-hydrogen              # Gemini 4 for the agent; explicit ID for reproducibility
+  base_url: https://generativelanguage.googleapis.com/v1beta
+
+auth:
+  # Never read or refresh ~/.claude or ~/.codex logins; use only the key in .hermes/.env.
+  adopt_external_logins: false
+
+skills:
+  # Skills live in the project repo (versioned in git), not in Hermes's home.
+  external_dirs:
+    - ${HERMES_HOME}/../skills
+  # Every skill change made by the agent is staged for review, never applied directly.
+  write_approval: true
+
+curator:
+  # No automatic pruning or merging of skills: they change only through the gated learning loop.
+  enabled: false
+
+memory:
+  # No memory across sessions: one ECG case must never inform the next one.
+  memory_enabled: false
+  user_profile_enabled: false
+
+auxiliary:
+  background_review:
+    # No background "learn from this conversation" pass during ECG runs.
+    enabled: false
+plugins:
+  # Only the Google provider plugin; no messaging bridges (mobile app, QQ, WeChat) in a medical PoC.
+  enabled:
+    - google
+  disabled:
+    - google_chat-platform
+    - hermes-mobile-app-connector
+    - qqbot
+    - weixin
+_default_plugins_installed:
+  - google
+  - hermes-mobile-app-connector
+  - qqbot
+  - weixin
+_left_core_installed:
+  - google

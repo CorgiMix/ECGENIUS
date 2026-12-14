@@ -19,3 +19,11 @@ data/
 .env
 *.key
 results/
+
+# Lauren's guide web app (published as a claude.ai artifact, not part of the project code)
+guide-app/
+docs/laurens-guide/
+
+# Hermes home (HERMES_HOME=.hermes): only config.yaml is shared; keys, sessions and logs stay local
+.hermes/*
+!.hermes/config.yaml
