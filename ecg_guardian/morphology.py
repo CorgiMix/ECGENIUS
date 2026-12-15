@@ -20,13 +20,13 @@ _I, _AVF, _V1, _V6 = LEADS.index("I"), LEADS.index("aVF"), LEADS.index("V1"), LE
 _II = LEADS.index("II")
 
 
-def median_beat(x_hi: np.ndarray, peaks_lo: np.ndarray, sos=_SOS) -> np.ndarray | None:
+def median_beat(x_hi: np.ndarray, peaks: np.ndarray, sos=_SOS) -> np.ndarray | None:
     """(12, n_samples) median beat with R at index PRE*FS_HI, or None with < 3 usable beats."""
     y = sosfiltfilt(sos, x_hi, axis=0)
     energy = np.abs(np.diff(y, axis=0, prepend=y[:1])).sum(axis=1)
     a, b = int(PRE * FS_HI), int(POST * FS_HI)
     r = []
-    for p in (peaks_lo * (FS_HI // FS_LO)).astype(int):          # refine R to 500-Hz precision
+    for p in np.asarray(peaks, dtype=int):                      # 500-Hz beat times; settle on this filter's peak
         lo, hi = max(p - 15, 0), min(p + 15, len(y))
         r.append(lo + int(np.argmax(energy[lo:hi])))
     r = np.array(r)
@@ -79,10 +79,10 @@ def pr_interval_ms(med: np.ndarray, qrs_on: int) -> float:
     return float((qrs_on - (lo + k)) / FS_HI * 1000)
 
 
-def morphology(x_hi: np.ndarray, peaks_lo: np.ndarray) -> dict:
+def morphology(x_hi: np.ndarray, peaks: np.ndarray) -> dict:
     """Numbers the conduction panel needs. Values are NaN when no median beat can be built."""
     nan = float("nan")
-    med = median_beat(x_hi, peaks_lo)
+    med = median_beat(x_hi, peaks)
     if med is None:
         return {k: nan for k in ("qrs_ms", "pr_ms", "axis_deg", "v1_net", "v1_terminal", "v1_late_r",
                                  "i_terminal", "v6_terminal", "i_initial", "v6_initial")}
@@ -106,7 +106,7 @@ def morphology(x_hi: np.ndarray, peaks_lo: np.ndarray) -> dict:
 
 # ---------------- Tier 3: per-lead Q waves, R/S amplitudes, ST level, T waves ----------------
 
-def lead_measures(x_hi: np.ndarray, peaks_lo: np.ndarray) -> dict | None:
+def lead_measures(x_hi: np.ndarray, peaks: np.ndarray) -> dict | None:
     """Per-lead arrays (12 values each, in LEADS order), measured on a 0.05-40 Hz median beat with the
     PR segment as zero. None when no median beat can be built.
 
@@ -115,7 +115,7 @@ def lead_measures(x_hi: np.ndarray, peaks_lo: np.ndarray) -> dict | None:
     st_mv:         level at J + 60 ms (J = QRS offset)
     t_mv:          largest deflection between J + 80 ms and J + 360 ms (sign kept)
     """
-    med = median_beat(x_hi, peaks_lo, sos=_SOS_ST)
+    med = median_beat(x_hi, peaks, sos=_SOS_ST)
     if med is None:
         return None
     on, off = qrs_bounds(med)

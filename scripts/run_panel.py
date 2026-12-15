@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_feasibility import BAR, bootstrap_ci, quality_thresholds  # noqa: E402
 
 JEV_PRICE_PER_M = 0.042
-FEATURES_VERSION = "f3"
+FEATURES_VERSION = "f4"   # f4: beat times at 500 Hz
 
 PANELS = {
     "rhythm": {"mod": rp, "dir": "tier1", "title": "Tier 1 rhythm panel",
@@ -54,7 +54,15 @@ PANELS = {
 }
 
 
-def compute_features(rows, db, x_lo, thr, prog) -> dict:
+def parse_windows(spec: str) -> list[tuple[float, float]]:
+    """'3x5' -> three 5-s windows spread evenly over the 10-s record (0-5, 2.5-7.5, 5-10)."""
+    n, _, length = spec.partition("x")
+    n, length = int(n), float(length)
+    step = 0.0 if n == 1 else (10.0 - length) / (n - 1)
+    return [(round(i * step, 3), round(i * step + length, 3)) for i in range(n)]
+
+
+def compute_features(rows, db, x_lo, thr, prog, spans=RHYTHM_WINDOWS) -> dict:
     """All measurements every panel needs, per ECG."""
     out = {}
     pos = db.index.get_indexer(rows.index)
@@ -62,14 +70,14 @@ def compute_features(rows, db, x_lo, thr, prog) -> dict:
         for start in range(0, len(rows), 200):
             part = rows.iloc[start:start + 200]
             for (eid, _), xi, x_hi in zip(part.iterrows(), pos[start:start + 200], load_hi(part)):
-                peaks = r_peaks(np.asarray(x_lo[xi]))
+                peaks = r_peaks(np.asarray(x_lo[xi]), x_hi)
                 bad = bad_lead_mask(quality_features(x_hi), thr)
                 bl = lambda idx: [LEADS[j] for j in range(12) if bad[idx, j].any()]
                 whole = rhythm_window_features(peaks, 0, 10)
                 p_cons, explained = p_wave_consistency(x_hi, peaks), early_beat_explained(peaks)
                 n_early, sim = early_beat_shape(x_hi, peaks)
                 windows = []
-                for s, e in RHYTHM_WINDOWS:
+                for s, e in spans:
                     f = rhythm_window_features(peaks, s, e)
                     w = jev.window_state(label(s, e), f, bl(quality_windows_overlapping(s, e)))
                     w["heart_rate"] = rp.bucket_rate60(f["hr_bpm"])
@@ -112,6 +120,8 @@ def main():
     ap.add_argument("--folds", default="9")
     ap.add_argument("--final", action="store_true")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--windows", default="3x5", help="rhythm windows as COUNTxSECONDS, spread over 10 s (default 3x5)")
+    ap.add_argument("--repeat", type=int, default=0, help="ask Jev again with fresh calls (repeat number), to measure its run-to-run wobble")
     args = ap.parse_args()
     a, _, b = args.folds.partition("-"); folds = list(range(int(a), int(b or a) + 1))
     if 10 in folds and not args.final:
@@ -122,8 +132,10 @@ def main():
     db = load_metadata(); x_lo = load_lo_all(db)
     rows = db[db.strat_fold.isin(folds)].sort_index(); ids = list(rows.index)
     Y = pd.DataFrame([mod.labels(c) for c in rows.scp_codes], index=rows.index)
-    out_dir = RESULTS_DIR / f"{P['dir']}_fold{tag}"; out_dir.mkdir(parents=True, exist_ok=True)
-    feat_cache = CACHE_DIR / f"features_{FEATURES_VERSION}_fold{tag}.pkl"
+    wtag = ("" if args.windows == "3x5" else f"_w{args.windows}") + (f"_r{args.repeat}" if args.repeat else "")
+    windows = parse_windows(args.windows)
+    out_dir = RESULTS_DIR / f"{P['dir']}_fold{tag}{wtag}"; out_dir.mkdir(parents=True, exist_ok=True)
+    feat_cache = CACHE_DIR / f"features_{FEATURES_VERSION}_fold{tag}{'' if args.windows == '3x5' else '_w' + args.windows}.pkl"
     prog = RunProgress(f"{P['title']}, folds {args.folds}", len(ids), int(Y.iloc[:, 0].sum()),
                        [("features", len(ids)), ("Jev panel", len(ids)), ("scoring + CIs", len(mod.FINDINGS))])
     try:
@@ -133,7 +145,7 @@ def main():
             # cache folder; it never comes from outside. Delete it to force a recompute.
             F = pickle.loads(feat_cache.read_bytes())
         else:
-            F = compute_features(rows, db, x_lo, quality_thresholds(db), prog)
+            F = compute_features(rows, db, x_lo, quality_thresholds(db), prog, windows)
             feat_cache.write_bytes(pickle.dumps(F))
         prog.finish("features")
         states = {i: P["state"](F[i]) for i in ids}
@@ -143,7 +155,8 @@ def main():
             tick = lambda k: (bar.update(k), prog.advance("Jev panel", k))
             ans = asyncio.run(jev.ask_many([(i, states[i]) for i in ids], "panel", out_dir / "jev_panel.jsonl",
                                            questions_fn=lambda st: mod.panel_questions(len(st["segments"])),
-                                           tag=mod.PANEL_VERSION, log=lambda *a: None, progress=tick))
+                                           tag=mod.PANEL_VERSION + (f"|repeat{args.repeat}" if args.repeat else ""),
+                                           log=lambda *a: None, progress=tick))
             bar.update(len(ids) - bar.n)
         prog.finish("Jev panel")
 

@@ -73,7 +73,7 @@ def build_states(rows: pd.DataFrame, x_lo: np.ndarray, pos: np.ndarray, thr: dic
         for sl in chunks:
             part = rows.iloc[sl]
             for (ecg_id, _), xi, x_hi in zip(part.iterrows(), pos[sl], load_hi(part)):
-                x = np.asarray(x_lo[xi]); peaks = r_peaks(x)
+                x = np.asarray(x_lo[xi]); peaks = r_peaks(x, x_hi)
                 bad = bad_lead_mask(quality_features(x_hi), thr)
                 def bad_leads(idx): return [LEADS[j] for j in range(12) if bad[idx, j].any()]
                 all_q = list(range(len(QUALITY_WINDOWS)))
