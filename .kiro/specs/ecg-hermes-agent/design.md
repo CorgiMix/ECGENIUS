@@ -11,6 +11,8 @@ scripts/
   ecg_tools_plugin/   ← Hermes user plugin (Plugin object + two tools)
     __init__.py
     tools.py
+  precompute.py       ← runs in project .venv; writes label-free JSON cache
+  install_plugin.py   ← copies ecg_tools_plugin/ to hermes-home/plugins/ecg_tools
   run_hermes.py       ← drives evaluation of ECGs across folds/findings
   learning_loop.py    ← proposes and validates SKILL.md updates
   compare.py          ← four-arm AUROC comparison
@@ -25,13 +27,17 @@ results/
   dry_run/            ← same layout, used when --dry-run is active
 ```
 
+**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, calls ECGFounder (placeholder) and Jev for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
+
+**`scripts/install_plugin.py`** copies `scripts/ecg_tools_plugin/` to `C:\KIRO-project\hermes-home\plugins\ecg_tools` (`%HERMES_HOME%\plugins\ecg_tools`). No symlinks. Re-run after any edit to the plugin.
+
 ## Components and Interfaces
 
 ### `scripts/ecg_tools_plugin/__init__.py`
 Creates `plugin = Plugin()` from `hermes_sdk`; imports and re-exports the two tool functions decorated with `@plugin.tool()`.
 
 ### `scripts/ecg_tools_plugin/tools.py`
-Houses `EcgTools` (data-access class) and the two tool functions. `EcgTools` accepts an immutable set of allowed `strat_fold` integers at construction, loads `ptbxl_database.csv` and ECG signals only for ECGs in those folds, and exposes numeric measurements without label columns.
+Houses the two tool functions. The plugin loads the cache JSON at import time (or on first tool call). It imports only the Python standard library, `hermes_sdk`, and `AIAgent` — never `ecg_guardian` or `pandas`.
 
 ### `scripts/run_hermes.py`
 Iterates over ECG IDs and findings; for each pair, builds a system prompt, creates one `AIAgent` session, calls `agent.run_conversation(prompt)`, parses the response for verdict and probability, and appends a JSONL record.
@@ -50,13 +56,14 @@ One file per finding. Contains: definition, measurements that indicate presence,
 **JSONL verdict record** (one line per ECG/finding):
 ```
 ecg_id: int
-finding: str           # "avb1" | "irbbb" | "std"
-verdict: str           # "yes" | "no" | "not_sure"
-hermes_prob: float     # [0.0, 1.0]
-ecgfounder_prob: float # [0.0, 1.0]
-decide_prob: float     # [0.0, 1.0]
+finding: str              # "avb1" | "irbbb" | "std"
+verdict: str              # "yes" | "no" | "not_sure" | "failed"
+hermes_prob: float|null   # parsed from Hermes's text response; null if verdict=="failed"
+ecgfounder_prob: float    # read from cache (NOT from Hermes's text)
+decide_prob: float        # read from cache (NOT from Hermes's text)
 model: str
-escalated_label: int   # 0 or 1; present only when verdict == "not_sure"
+both_tools_called: bool   # true if both ecgfounder and decide were called this session
+escalated_label: int      # 0 or 1; present only when verdict == "not_sure"
 ```
 
 **Learning loop summary JSON** (one file per finding per run):
@@ -71,7 +78,7 @@ n_ecgs_fold8, n_ecgs_fold9, elapsed_seconds, estimated_cost_usd
 
 ## Plugin Wiring
 
-**Installation**: The plugin is installed as a Hermes user plugin. On first run, `run_hermes.py` creates a symlink (or directory copy on Windows) from `~/.hermes/plugins/ecg_tools` to `scripts/ecg_tools_plugin/`. This keeps the source of truth in the workspace and leaves the Hermes repo untouched.
+**Installation**: Run `scripts/install_plugin.py` to copy `scripts/ecg_tools_plugin/` to `C:\KIRO-project\hermes-home\plugins\ecg_tools` (`%HERMES_HOME%\plugins\ecg_tools`). No symlinks. Re-run after any edit to the plugin.
 
 **`AIAgent` configuration per session**:
 ```python
@@ -91,33 +98,35 @@ agent = AIAgent(
 ## Tool Contracts
 
 ### `ecgfounder(ecg_id: int) -> dict`
-- Verifies `ecg_id` is in the loaded fold set; raises `ValueError` naming the ID if not.
+- Looks up pre-computed probabilities from the cache for the given `ecg_id`.
+- Raises `ValueError` naming the ID if `ecg_id` is not in the cache.
 - Returns `{"avb1": float, "irbbb": float, "std": float}` with each value in `[0.0, 1.0]`.
-- When the real model is unavailable, the placeholder function returns `{"avb1": 0.5, "irbbb": 0.5, "std": 0.5}` and is marked with a `# PLACEHOLDER` comment at its top.
+- Rejects any `ecg_id` other than the one for the active session; returns an error string to Hermes rather than raising.
+- When the real model is unavailable, the placeholder returns `{"avb1": 0.5, "irbbb": 0.5, "std": 0.5}` and is marked with a `# PLACEHOLDER` comment at its top.
 
-### `decide(ecg_id: int, finding: str, ecgfounder_prob: float) -> float`
-- Retrieves morphology measurements via `ecg_guardian.morphology.morphology()` and `lead_measures()`, plus `rr_cv` from `features.rhythm_window_features()`.
-- Computes `st_mv` as `min(lead_measures["st_mv"][i] for i in range(12) if LEADS[i] != "aVR")`; uses `"not measurable"` if that minimum is NaN.
-- For any of `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv` that is NaN, passes `"not measurable"` to Jev.
-- Calls `AsyncTypeSafeClient` with the measurements dict and `ecgfounder_prob`; returns Jev's probability as a float in `[0.0, 1.0]`.
+### `decide(ecg_id: int, finding: str) -> float`
+- Looks up all fields (`qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv`, `ecgfounder_prob`) from the cache for the given `ecg_id` and `finding`.
+- Raises `ValueError` naming the ID if `ecg_id` is not in the cache.
+- Rejects any `ecg_id` other than the one for the active session; returns an error string to Hermes rather than raising.
+- For any of `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv` that is stored as `"not measurable"`, passes that string to Jev unchanged.
+- `st_mv` is computed by `precompute.py` as `min(st values excluding aVR)`; stored as `"not measurable"` if that minimum is NaN.
+- Calls Jev with the measurements dict; returns Jev's probability as a float in `[0.0, 1.0]`.
 
 ## Data Flow — One ECG/Finding Evaluation
 
-1. `run_hermes.py` selects an `(ecg_id, finding)` pair from the allowed fold.
-2. Load `SKILL.md` for the finding; retrieve numeric measurements from `EcgTools`.
-3. Build `ephemeral_system_prompt` with SKILL.md content, measurements (NaN → `"not measurable"`), and task instructions.
-4. Instantiate `AIAgent` with `skip_memory=True`, the system prompt, and the toolset configuration above.
-5. Call `agent.run_conversation(prompt)` where `prompt` asks for a verdict (`yes`/`no`/`not_sure`) and a probability.
-6. Parse `verdict` and `hermes_prob` from the response; if `verdict == "not_sure"`, look up the PTB-XL ground-truth label as `escalated_label`.
-7. Append the JSONL record to `results/hermes/<run_name>.jsonl` before processing the next ECG.
+1. **`precompute.py`** runs in the project `.venv`: loads PTB-XL signals, calls `ecg_guardian` for measurements, calls ECGFounder (placeholder) and Jev for probabilities, writes cache JSON — no labels.
+2. **`run_hermes.py`** reads the cache (no `ecg_guardian` import). For each `(ecg_id, finding)`: build system prompt → instantiate `AIAgent` → call `run_conversation` → log which tools were called → parse verdict + `hermes_prob` → take `ecgfounder_prob`/`decide_prob` from cache → append JSONL record.
+3. If response can't be parsed: retry once. If retry fails: record `verdict="failed"`, `hermes_prob=null`, continue.
+4. After all ECGs: print failed-ECG count to stdout.
+5. **`learning_loop.py`** and **`compare.py`** run in the project `.venv`; `run_hermes.py` is invoked as a subprocess.
 
 ## Learning Loop Flow
 
 1. Initialise `EcgTools` with allowed set `{8}`.
 2. Per finding: draw 10 present + 10 absent ECGs from fold 8 (seed configurable, default 42); shuffle.
-3. Run each ECG through the evaluation flow (steps 1–7 above); collect verdicts without disclosing class balance.
-4. Compute or load the baseline AUROC from `results/hermes/baseline_<finding>.json` (also stores `skill_md5`).
-5. Draw or load the fixed fold 9 sample (`fold9_sample_<finding>.json`; 50 present, 100 absent, seed 42).
+3. Run each ECG through the evaluation flow (steps 1–4 above); collect verdicts without disclosing class balance.
+4. Draw or load the fixed fold 9 sample (`fold9_sample_<finding>.json`; 50 present, 100 absent, seed 42).
+5. Compute or load the baseline AUROC from `results/hermes/baseline_<finding>.json` (computed on the fold 9 sample from step 4; also stores `skill_md5`).
 6. Reveal labels: send Hermes one prompt per finding with measurements, probs, verdict, and correct label; request one complete SKILL.md replacement.
 7. Write the proposed SKILL.md to a uniquely named temporary file (never overwriting production until accepted).
 8. Re-run Hermes on the fold 9 sample using the proposed SKILL.md; compute new AUROC.
@@ -155,42 +164,28 @@ Four arms evaluated on the fixed fold 9 sample (`fold9_sample_<finding>.json`):
 
 ## Correctness Properties
 
-*A property is a characteristic or behavior that should hold true across all valid executions of a system — essentially, a formal statement about what the system should do. Properties serve as the bridge between human-readable specifications and machine-verifiable correctness guarantees.*
+### Property 1: `ecgfounder` placeholder output
+Parametric pytest: several ECG IDs from the fake cache → returns dict with keys `{avb1, irbbb, std}`, all values 0.5.
+**Validates: Requirements 1.3**
 
-### Property 1: `ecgfounder` output is a valid probability dict
+### Property 2: `decide` output range
+Unit test with fake Jev mock returning 0.3 → result is float in [0.0, 1.0].
+**Validates: Requirements 1.4**
 
-*For any* valid ECG ID in the allowed fold, `ecgfounder` returns a dict with exactly the keys `{"avb1", "irbbb", "std"}` and every value is a float in `[0.0, 1.0]`.
+### Property 3: `decide` payload — NaN handling
+Parametric pytest: cache entries with specific NaN patterns → Jev receives `"not measurable"` for those fields.
+**Validates: Requirements 1.5, 1.8**
 
-**Validates: Requirements 1.2**
-
-### Property 2: `decide` output is a valid probability
-
-*For any* valid ECG ID, finding name, and ECGFounder probability (with Jev mocked to return a valid value), `decide` returns a float in `[0.0, 1.0]`.
-
-**Validates: Requirements 1.5**
-
-### Property 3: `decide` payload completeness and NaN handling
-
-*For any* valid ECG ID, the dict passed to Jev by `decide` contains exactly the keys `{qrs_ms, pr_ms, axis_deg, v1_late_r, st_mv, rr_cv, ecgfounder_prob}`; each value is either a finite float or the string `"not measurable"`, and the value is `"not measurable"` if and only if the underlying measurement is NaN.
-
-**Validates: Requirements 1.6, 1.8**
-
-### Property 4: `st_mv` is the minimum non-aVR lead value
-
-*For any* 12-element array of per-lead ST values, `st_mv` equals the minimum of the values at the 11 indices that are not aVR (index 3); if that minimum is NaN (all non-aVR values are NaN), the result is `"not measurable"`.
-
+### Property 4: `st_mv` computation
+Parametric pytest: 12-element arrays with known min excluding aVR → `st_mv` matches expected value or `"not measurable"`.
 **Validates: Requirements 1.9**
 
-### Property 5: JSONL records contain all required fields with valid types
-
-*For any* completed ECG/finding evaluation, the written JSONL object contains `ecg_id` (int), `finding` (str), `verdict` in `{"yes", "no", "not_sure"}`, `hermes_prob` in `[0.0, 1.0]`, `ecgfounder_prob` in `[0.0, 1.0]`, `decide_prob` in `[0.0, 1.0]`, and `model` (str); `escalated_label` is present if and only if `verdict == "not_sure"`.
-
+### Property 5: JSONL record completeness
+Unit test: write one `yes` record and one `not_sure` record → verify field presence/absence.
 **Validates: Requirements 4.1, 4.3**
 
-### Property 6: Fold isolation rejects out-of-set ECG IDs
-
-*For any* ECG ID whose `strat_fold` is not in the `EcgTools` instance's allowed set, calling `ecgfounder` or `decide` raises `ValueError` before returning any data.
-
+### Property 6: Fold isolation
+Parametric pytest: out-of-fold ECG IDs → `ValueError` before data returned.
 **Validates: Requirements 7.2**
 
 ## Error Handling
@@ -205,23 +200,10 @@ Four arms evaluated on the fixed fold 9 sample (`fold9_sample_<finding>.json`):
 
 ## Testing Strategy
 
-**Unit tests** cover specific examples and edge cases:
-- Plugin registers exactly two tools with the correct names.
-- Placeholder `ecgfounder` returns the fixed dict and has the `# PLACEHOLDER` comment.
-- `EcgTools` construction with fold 10 raises `ValueError` without `--final`.
-- Out-of-fold ECG ID raises `ValueError` from both tools.
-- Learning loop summary JSON write failure exits with non-zero status.
+All tests use plain `pytest` (no Hypothesis). Tests are small and fast; no ECGFounder model, Jev API key, or PTB-XL data required.
 
-**Property-based tests** (using [Hypothesis](https://hypothesis.readthedocs.io/en/latest/), minimum 100 iterations each):
-- Property 1: `ecgfounder` output validity — generate ECG IDs from the allowed fold.
-  *Feature: ecg-hermes-agent, Property 1: ecgfounder output is a valid probability dict*
-- Property 2: `decide` output range — generate (ecg_id, finding, prob) triples with mocked Jev.
-  *Feature: ecg-hermes-agent, Property 2: decide output is a valid probability*
-- Property 3: `decide` payload completeness and NaN handling — generate ECGs with varying NaN patterns in morphology output.
-  *Feature: ecg-hermes-agent, Property 3: decide payload completeness and NaN handling*
-- Property 4: `st_mv` computation — generate 12-element float arrays with arbitrary NaN patterns.
-  *Feature: ecg-hermes-agent, Property 4: st_mv is the minimum non-aVR lead value*
-- Property 5: JSONL record fields — generate (verdict, probs, model) tuples and assert field presence/types after writing.
-  *Feature: ecg-hermes-agent, Property 5: JSONL records contain all required fields with valid types*
-- Property 6: Fold isolation — generate ECG IDs from folds outside the allowed set and assert ValueError.
-  *Feature: ecg-hermes-agent, Property 6: Fold isolation rejects out-of-set ECG IDs*
+- `tests/test_plugin_smoke.py` — Task 1 smoke test: write a minimal fake cache JSON for one ECG and all three findings; install the plugin (or add `scripts/ecg_tools_plugin/` to `sys.path`); instantiate `AIAgent` with `skip_memory=True`, the plugin's toolset, all others disabled, and a simple system prompt; call `run_conversation` asking for a verdict; assert both tools were called and the response can be parsed.
+- `tests/test_tools.py` — unit tests: placeholder `ecgfounder` returns `{"avb1":0.5,"irbbb":0.5,"std":0.5}`; `decide` rejects a foreign `ecg_id`; `ecgfounder` rejects an `ecg_id` not in cache.
+- `tests/test_st_mv.py` — parametric tests for `st_mv` computation: all valid leads, all NaN, one NaN, aVR excluded.
+- `tests/test_jsonl.py` — test that the JSONL writer emits `escalated_label` only on `not_sure` rows, omits it on `yes`/`no`, and emits `both_tools_called` correctly.
+- `tests/test_fold_isolation.py` — test that `precompute.py`'s fold guard raises `ValueError` for an out-of-fold ECG ID.
