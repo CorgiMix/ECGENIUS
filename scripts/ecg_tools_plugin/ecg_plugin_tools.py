@@ -18,11 +18,10 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # The cache is a list of dicts, one entry per (ecg_id, finding) pair:
 # {"ecg_id": int, "finding": str, "ecgfounder_prob": float, "decide_prob": float,
-#  "qrs_ms": float|"not measurable", "pr_ms": ..., "axis_deg": ...,
-#  "v1_late_r": ..., "st_mv": ..., "rr_cv": ...}
+#  and the measurements, each a number or "not measurable"}
 #
 # We build two lookup structures at import time:
-#   _ECGF_CACHE  : {ecg_id: {"avb1": p, "irbbb": p, "std": p}}
+#   _ECGF_CACHE  : {ecg_id: {finding: p}}
 #   _DECIDE_CACHE: {(ecg_id, finding): decide_prob}
 
 _ECGF_CACHE: dict = {}
@@ -47,6 +46,11 @@ def _load_cache() -> None:
         # but stored per (ecg_id, finding); we keep the last one seen per finding key.
         _ECGF_CACHE.setdefault(eid, {})[finding] = float(e["ecgfounder_prob"])
         _DECIDE_CACHE[(eid, finding)] = float(e["decide_prob"])
+    # Every ECG must have the same findings: a missing value is an error, never a silent gap.
+    names = {f for probs in _ECGF_CACHE.values() for f in probs}
+    for eid, probs in _ECGF_CACHE.items():
+        if set(probs) != names:
+            raise ValueError(f"ECG {eid}: no values for {sorted(names - set(probs))}")
 
 
 _load_cache()
@@ -68,7 +72,7 @@ def ecgfounder(ecg_id: int) -> dict:
     Args:
         ecg_id: The integer ECG ID to look up.
 
-    Returns a dict with keys avb1, irbbb, std — each a float probability [0, 1].
+    Returns a dict: finding name -> probability [0, 1], for every finding.
     """
     # Session guard: only the active ECG is allowed
     active = _active_ecg_id()
@@ -78,12 +82,7 @@ def ecgfounder(ecg_id: int) -> dict:
     if ecg_id not in _ECGF_CACHE:
         raise ValueError(f"ECG ID {ecg_id} not found in cache")
 
-    probs = _ECGF_CACHE[ecg_id]
-    return {
-        "avb1": probs["avb1"],
-        "irbbb": probs["irbbb"],
-        "std": probs["std"],
-    }
+    return dict(_ECGF_CACHE[ecg_id])
 
 
 def decide(ecg_id: int, finding: str) -> float:
@@ -91,7 +90,7 @@ def decide(ecg_id: int, finding: str) -> float:
 
     Args:
         ecg_id: The integer ECG ID to look up.
-        finding: One of "avb1", "irbbb", "std".
+        finding: The short finding name, for example "avb1" (the same names ecgfounder returns).
 
     Returns a float probability in [0, 1].
     """

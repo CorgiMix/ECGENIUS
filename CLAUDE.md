@@ -18,7 +18,8 @@ Final test and report: 30 December 2026. Presentation: January 2027.
    tools, answers yes / no / not_sure, and sends "not_sure" to the cardiologist (simulated with the PTB-XL
    label). It improves by rewriting its own instructions (SKILL.md), not by retraining a model.
 
-Findings: `avb1` (1st-degree AV block), `irbbb` (incomplete RBBB), `std` (ST depression).
+Findings: all 17 (Lauren's decision, 25 December 2026; before that, 3): `af`, `pvc`, `pac`, `brady`, `tachy`, `sinus_arrhythmia`, `clbbb`, `crbbb`, `irbbb`, `avb1`, `lafb`, `imi`, `asmi`, `ami`, `lvh`, `isch`, `std`.
+They are defined once, in `ecg_guardian/agent_findings.py`.
 
 ## The two tools
 - `ecgfounder`: ECGFounder's probabilities.
@@ -66,12 +67,12 @@ Hermes model: `upstage/solar-mini-4-5:free`, provider `nous`. Tool search must s
 - Done: Hermes installed, plugin works, smoke test PASS (one made-up ECG, 6 seconds).
 - Written, not yet run with a real key: `ecg_guardian/decision.py`, `scripts/precompute.py`.
   Test: `uv run python scripts\precompute.py --check`
-- Waiting for Melea: `data/ecgfounder_probs.csv` (columns ecg_id, avb1, irbbb, std; folds 8 and 9), and which
+- Waiting for Melea: `data/ecgfounder_probs.csv` (columns ecg_id and the 17 finding names; folds 8 and 9), and which
   folds the head was trained on.
 
 ## Next steps
 1. Run the `--check` above, then `--fold 8 --dry-run`.
-2. Write the three `.hermes/skills/<finding>/SKILL.md` files, each with a `SKILL.md.orig` copy.
+2. Write the 17 `.hermes/skills/<finding>/SKILL.md` files, each with a `SKILL.md.orig` copy.
 3. `scripts/run_hermes.py`: many ECGs, one new session each, JSONL output, no labels.
 4. `scripts/learning_loop.py`, then `scripts/compare.py`.
 5. When Melea's file arrives: real runs on folds 8 and 9. On 30 December: fold 10, once.

@@ -12,18 +12,11 @@ import urllib.request
 from pathlib import Path
 
 from . import config  # noqa: F401  (loads .env)
+from .agent_findings import MEASUREMENTS, NAMES, QUESTIONS
 
 URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 MODEL = os.environ.get("DECISION_MODEL", "gemini-decision-2")   # keep the same one for the whole experiment
-PROMPT_VERSION = "v1"
-
-QUESTIONS = {
-    "avb1": "Does this ECG show first-degree AV block? Yes when the PR interval is longer than 200 ms.",
-    "irbbb": "Does this ECG show incomplete right bundle branch block? Yes when there is a late upward R-prime "
-             "peak in lead V1 and the QRS is under 120 ms.",
-    "std": "Does this ECG show ST depression? Yes when the ST level is clearly below the baseline, "
-           "around -0.05 mV or lower.",
-}
+PROMPT_VERSION = "v2-17findings"
 
 
 class DecisionError(RuntimeError):
@@ -32,17 +25,9 @@ class DecisionError(RuntimeError):
 
 def build_body(measurements: dict, ecgfounder: dict | None) -> dict:
     """ecgfounder=None means it is not available yet: it is left out, never sent as a made-up 0.5."""
-    facts = {
-        "QRS width (ms)": measurements["qrs_ms"], "PR interval (ms)": measurements["pr_ms"],
-        "Heart axis (degrees)": measurements["axis_deg"],
-        "Late R-prime height in V1 (mV)": measurements["v1_late_r"],
-        "Lowest ST level, 11 leads without aVR (mV)": measurements["st_mv"],
-        "Beat-to-beat variation of rhythm (0 = perfectly regular)": measurements["rr_cv"],
-    }
+    facts = {name: measurements[k] for k, (name, _) in MEASUREMENTS.items()}
     if ecgfounder is not None:
-        facts["Probabilities from ECGFounder, an ECG model"] = {
-            "first-degree AV block": ecgfounder["avb1"],
-            "incomplete right bundle branch block": ecgfounder["irbbb"], "ST depression": ecgfounder["std"]}
+        facts["Probabilities from ECGFounder, an ECG model"] = {n: ecgfounder[k] for k, n in NAMES.items()}
     return {"model": MODEL, "input": "Measurements of one 10-second 12-lead ECG:\n" + json.dumps(facts, indent=1),
             "questions": {k: {"type": "noul", "instructions": q} for k, q in QUESTIONS.items()}}
 
@@ -69,7 +54,7 @@ def _post(body: dict) -> dict:
 
 
 def ask(measurements: dict, ecgfounder: dict | None, cache_file: Path) -> dict:
-    """{"avb1": p, "irbbb": p, "std": p} for one ECG."""
+    """{finding: probability} for all 17 findings of one ECG, in one request."""
     body = build_body(measurements, ecgfounder)
     key = hashlib.sha256((PROMPT_VERSION + json.dumps(body, sort_keys=True)).encode()).hexdigest()[:20]
     if cache_file.exists():

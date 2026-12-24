@@ -20,7 +20,10 @@ except ModuleNotFoundError:
 
 NAMES = ("qrs_ms", "pr_ms", "axis_deg", "v1_late_r", "st_mv", "rr_cv")
 VALUES = dict(zip(NAMES, (90.0, 230.0, 30.0, 0.05, -0.02, 0.04)))
-PROBS = {"avb1": (0.81, 0.77), "irbbb": (0.13, 0.19), "std": (0.24, 0.28)}
+PROBS = {f: (0.13, 0.19) for f in (
+    "af", "pvc", "pac", "brady", "tachy", "sinus_arrhythmia", "clbbb", "crbbb", "irbbb", "avb1", "lafb",
+    "imi", "asmi", "ami", "lvh", "isch", "std")}
+PROBS["avb1"], PROBS["std"] = (0.81, 0.77), (0.24, 0.28)
 CACHE = [{"ecg_id": 1, "finding": f, "ecgfounder_prob": e, "decide_prob": d, **VALUES}
          for f, (e, d) in PROBS.items()]
 

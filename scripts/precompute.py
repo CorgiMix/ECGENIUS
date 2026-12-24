@@ -4,10 +4,11 @@ For each ECG: measurements + ECGFounder probabilities + Gemini Decision probabil
 The cache never contains the cardiologists' answers.
 
   uv run python scripts/precompute.py --check              one real ECG, to test the Gemini key
-  uv run python scripts/precompute.py --fold 8 --dry-run   learning batch  (10 with, 10 without per finding)
-  uv run python scripts/precompute.py --fold 9 --dry-run   check sample    (50 with, 100 without per finding)
+  uv run python scripts/precompute.py --fold 8 --dry-run   learning batch  (10 with, 10 without, for each of the 17 findings)
+  uv run python scripts/precompute.py --fold 9 --dry-run   check sample    (50 with, 100 without; fewer if the fold has fewer)
 
-ECGFounder: put its probabilities in data/ecgfounder_probs.csv with the columns ecg_id, avb1, irbbb, std.
+ECGFounder: put its probabilities in data/ecgfounder_probs.csv with the column ecg_id and
+one column per finding (the 17 names in ecg_guardian/agent_findings.py).
 Without that file every ecgfounder_prob is a PLACEHOLDER (0.5) and --dry-run is required.
 """
 import argparse
@@ -20,23 +21,18 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from ecg_guardian import conduction_panel, decision, structure_panel  # noqa: E402
-from ecg_guardian.config import LEADS, PROJECT_DIR, RESULTS_DIR  # noqa: E402
-from ecg_guardian.features import r_peaks, rhythm_window_features  # noqa: E402
+from ecg_guardian import decision, structure_panel  # noqa: E402
+from ecg_guardian.agent_findings import FINDINGS, MEASUREMENTS, label  # noqa: E402
+from ecg_guardian.config import PROJECT_DIR, RESULTS_DIR  # noqa: E402
+from ecg_guardian.features import (early_beat_shape, p_wave_consistency, r_peaks,  # noqa: E402
+                                   rhythm_window_features, underlying_rhythm_cv)
 from ecg_guardian.labels import load_metadata  # noqa: E402
 from ecg_guardian.morphology import lead_measures, morphology  # noqa: E402
 from ecg_guardian.signals import read_record  # noqa: E402
 
-FINDINGS = ("avb1", "irbbb", "std")
 SIZES = {8: (10, 10), 9: (50, 100), 10: (50, 100)}
 ECGFOUNDER_CSV = PROJECT_DIR / "data" / "ecgfounder_probs.csv"
 NOT_MEASURABLE = "not measurable"
-
-
-def label(scp_codes: dict, finding: str) -> float:
-    """1 present, 0 absent, NaN uncertain. Used only to choose the sample; never written to the cache."""
-    panel = structure_panel if finding == "std" else conduction_panel
-    return float(panel.labels(scp_codes)[finding])
 
 
 def draw_sample(rows: pd.DataFrame, finding: str, n_pos: int, n_neg: int, seed: int) -> list[int]:
@@ -44,7 +40,8 @@ def draw_sample(rows: pd.DataFrame, finding: str, n_pos: int, n_neg: int, seed: 
     rng = np.random.default_rng([seed, FINDINGS.index(finding)])
     pos, neg = rows.index[y == 1].to_numpy(), rows.index[y == 0].to_numpy()
     if len(pos) < n_pos or len(neg) < n_neg:
-        sys.exit(f"{finding}: only {len(pos)} with and {len(neg)} without in this fold")
+        print(f"Note: {finding} has only {len(pos)} with and {len(neg)} without in this fold; using what there is")
+        n_pos, n_neg = min(n_pos, len(pos)), min(n_neg, len(neg))
     ids = np.concatenate([rng.choice(pos, n_pos, replace=False), rng.choice(neg, n_neg, replace=False)])
     return [int(i) for i in rng.permutation(ids)]
 
@@ -56,17 +53,23 @@ def clean(v, digits: int):
 def measure(row) -> dict:
     peaks = r_peaks(read_record(row.filename_lr))
     x = read_record(row.filename_hr)
-    m, leads = morphology(x, peaks), lead_measures(x, peaks)
-    st = math.nan if leads is None else float(np.min(leads["st_mv"][[i for i, n in enumerate(LEADS) if n != "aVR"]]))
-    return {"qrs_ms": clean(m["qrs_ms"], 0), "pr_ms": clean(m["pr_ms"], 0), "axis_deg": clean(m["axis_deg"], 0),
-            "v1_late_r": clean(m["v1_late_r"], 3), "st_mv": clean(st, 3),
-            "rr_cv": clean(rhythm_window_features(peaks, 0, 10)["rr_cv"], 3)}
+    rhythm, leads = rhythm_window_features(peaks, 0, 10), lead_measures(x, peaks)
+    n_early, early_sim = early_beat_shape(x, peaks)
+    raw = {**rhythm, **morphology(x, peaks), **({} if leads is None else structure_panel.numbers(leads)),
+           "n_early": n_early, "early_sim": early_sim, "p_cons": p_wave_consistency(x, peaks),
+           "underlying_cv": underlying_rhythm_cv(peaks)}
+    raw["st_mv"] = raw.get("st_min")          # lowest ST level without aVR
+    return {k: clean(raw.get(k), digits) for k, (_, digits) in MEASUREMENTS.items()}
 
 
 def load_ecgfounder() -> pd.DataFrame | None:
     if not ECGFOUNDER_CSV.exists():
         return None
-    t = pd.read_csv(ECGFOUNDER_CSV).set_index("ecg_id")[list(FINDINGS)].astype(float)
+    t = pd.read_csv(ECGFOUNDER_CSV)
+    missing = {"ecg_id", *FINDINGS} - set(t.columns)
+    if missing:
+        sys.exit(f"data/ecgfounder_probs.csv: missing columns {sorted(missing)}")
+    t = t.set_index("ecg_id")[list(FINDINGS)].astype(float)
     if not t.index.is_unique or not ((t >= 0) & (t <= 1)).all().all():
         sys.exit("data/ecgfounder_probs.csv: every ecg_id once, every probability from 0 to 1")
     return t

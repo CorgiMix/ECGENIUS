@@ -19,20 +19,21 @@ scripts/
   compare.py          ← four-arm AUROC comparison
 
 .hermes/skills/
-  avb1/SKILL.md       ← reasoning guide for 1st-degree AV block
-  irbbb/SKILL.md      ← reasoning guide for incomplete RBBB
-  std/SKILL.md        ← reasoning guide for ST depression
+  <finding>/SKILL.md  ← one reasoning guide for each of the 17 findings
 
 results/
   hermes/             ← JSONL verdicts, fold samples, learning loop summaries
   dry_run/            ← same layout, used when --dry-run is active
 ```
 
-**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, computes `st_mv` itself (lowest ST level across the 11 leads without aVR), calls ECGFounder (placeholder) and Gemini Decision for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
+**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, computes `st_mv` itself (lowest ST level across the 11 leads without aVR), calls ECGFounder (placeholder) and Gemini Decision for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, all measurements listed in `ecg_guardian/agent_findings.py` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
 
 **`scripts/install_plugin.py`** copies `scripts/ecg_tools_plugin/` to `C:\KIRO-project\hermes-home\plugins\ecg_tools` (`%HERMES_HOME%\plugins\ecg_tools`). No symlinks. Re-run after any edit to the plugin.
 
 ## Components and Interfaces
+
+### `ecg_guardian/agent_findings.py`
+The one list of the 17 findings (`af`, `pvc`, `pac`, `brady`, `tachy`, `sinus_arrhythmia`, `clbbb`, `crbbb`, `irbbb`, `avb1`, `lafb`, `imi`, `asmi`, `ami`, `lvh`, `isch`, `std`), their labels, their measurements and the questions for Gemini Decision. Labels are for sampling and scoring only.
 
 ### `scripts/ecg_tools_plugin/__init__.py`
 Creates `plugin = Plugin()` from `hermes_sdk`; imports and re-exports the two tool functions decorated with `@plugin.tool()`.
@@ -60,7 +61,7 @@ One file per finding. Contains: definition, measurements that indicate presence,
 **JSONL verdict record** (one line per ECG/finding):
 ```
 ecg_id: int
-finding: str              # "avb1" | "irbbb" | "std"
+finding: str              # one of the 17 names in agent_findings.py
 verdict: str              # "yes" | "no" | "not_sure" | "failed"
 hermes_prob: float|null   # parsed from Hermes's text response; null if verdict=="failed"
 ecgfounder_prob: float    # read from cache (NOT from Hermes's text)
@@ -104,7 +105,7 @@ agent = AIAgent(
 
 ### `ecgfounder(ecg_id: int) -> dict`
 - Looks up pre-computed probabilities from the cache for the given `ecg_id`.
-- Returns `{"avb1": float, "irbbb": float, "std": float}` with values read from cache.
+- Returns one probability for each of the 17 findings, read from cache. Loading a cache where an ECG has a missing finding is an error.
 - Returns an error string to Hermes (does not raise) if `ecg_id` does not match the active session ECG.
 - Raises `ValueError` naming the ID if `ecg_id` is not in the cache at all.
 - No hardcoded fallback, no ECGFounder model call. All ECGFounder calls and the `# PLACEHOLDER` stub are in `precompute.py`.
@@ -129,7 +130,7 @@ agent = AIAgent(
 1. Use the fold 8 cache made by `precompute.py --fold 8`.
 2. Per finding: draw 10 present + 10 absent ECGs from fold 8 (seed configurable, default 42); shuffle.
 3. Run each ECG through the evaluation flow (steps 1–4 above); collect verdicts without disclosing class balance.
-4. Draw or load the fixed fold 9 sample (`fold9_sample_<finding>.json`; 50 present, 100 absent, seed 42).
+4. Draw or load the fixed fold 9 sample (`fold9_sample_<finding>.json`; 50 present, 100 absent, seed 42; fewer if the fold has fewer, as for `pac` and `ami`).
 5. Compute or load the baseline AUROC from `results/hermes/baseline_<finding>.json` (computed on the fold 9 sample from step 4; also stores `skill_md5`).
 6. Invoke `run_hermes.py --propose <finding>` as a subprocess, passing the feedback prompt (measurements, probs, verdicts, correct labels); capture stdout as the proposed SKILL.md text.
 7. Write the proposed SKILL.md to a uniquely named temporary file (never overwriting production until accepted).
@@ -169,7 +170,7 @@ Four arms evaluated on the fixed fold 9 sample (`fold9_sample_<finding>.json`):
 ## Correctness Properties
 
 ### Property 1: `ecgfounder` cache lookup
-For any ECG ID present in the fake cache, `ecgfounder` returns a dict with keys `{avb1, irbbb, std}` whose values match the cache entries exactly.
+For any ECG ID present in the fake cache, `ecgfounder` returns a dict with all 17 findings whose values match the cache entries exactly.
 **Validates: Requirements 1.1, 1.2**
 
 ### Property 2: `decide` output range
@@ -206,7 +207,7 @@ Pytest: a saved sample with an out-of-fold ECG ID → `precompute.py` stops with
 
 All tests use plain `pytest` (no Hypothesis). Tests are small and fast; no ECGFounder model, Gemini API key, or PTB-XL data required.
 
-- `scripts/smoke_hermes.py` — smoke script run in the Hermes venv. Builds a fake in-memory cache with distinctive per-finding values (avb1: ecgfounder_prob=0.81, decide_prob=0.77; irbbb: ecgfounder_prob=0.13, decide_prob=0.19; std: ecgfounder_prob=0.24, decide_prob=0.28). Creates one `AIAgent` with `skip_memory=True`, plugin toolset enabled, all built-in toolsets disabled, and a stub SKILL.md system prompt. Calls `run_conversation`; inspects `result["messages"]` to log which tools were called and their return values; parses verdict and `hermes_prob`; prints PASS or FAIL.
+- `scripts/smoke_hermes.py` — smoke script run in the Hermes venv. Builds a fake in-memory cache with distinctive per-finding values (avb1: ecgfounder_prob=0.81, decide_prob=0.77; irbbb: ecgfounder_prob=0.13, decide_prob=0.19; std: ecgfounder_prob=0.24, decide_prob=0.28; the other 14 findings are the same as irbbb). Creates one `AIAgent` with `skip_memory=True`, plugin toolset enabled, all built-in toolsets disabled, and a stub SKILL.md system prompt. Calls `run_conversation`; inspects `result["messages"]` to log which tools were called and their return values; parses verdict and `hermes_prob`; prints PASS or FAIL.
 - `tests/test_tools.py` — unit tests: `ecgfounder` returns the exact cache values for a known ECG ID; `decide` rejects a foreign `ecg_id`; `ecgfounder` rejects an `ecg_id` not in cache.
 - `tests/test_st_mv.py` — parametric tests for `st_mv` computation: all valid leads, all NaN, one NaN, aVR excluded.
 - `tests/test_jsonl.py` — test that `both_tools_called` is present on all rows; `failed` verdict has `hermes_prob: null`; no `escalated_label` in any row.
