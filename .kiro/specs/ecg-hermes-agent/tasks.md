@@ -2,22 +2,22 @@
 
 ## Overview
 
-Implement the agentic decision layer on top of the existing ECG Guardian pipeline. A Hermes plugin exposes two tools to an AIAgent that evaluates one ECG/finding pair per session. A learning loop refines per-finding SKILL.md files and a comparison script measures four arms. The tasks follow a bottom-up order: plugin skeleton + installer + smoke script first, then skill files, the `compute_st_mv` helper, the precompute cache, the evaluation runner, the learning loop, the comparison script, and finally fold-isolation tests.
+Implement the agentic decision layer on top of the existing ECG Guardian pipeline. A Hermes plugin exposes two tools to an AIAgent that evaluates one ECG/finding pair per session. A learning loop refines per-finding SKILL.md files and a comparison script measures four arms. The tasks follow a bottom-up order: plugin skeleton + installer + smoke script first, then skill files, the `st_mv` test, the precompute cache, the evaluation runner, the learning loop, the comparison script, and finally fold-isolation tests.
 
 ## Tasks
 
-- [ ] 1. Plugin skeleton, installer, and smoke script
-  - [ ] 1.1 Create `scripts/ecg_tools_plugin/__init__.py`: instantiate `plugin = Plugin()` from `hermes_sdk`; import and re-export the two tool functions decorated with `@plugin.tool()`
-  - [ ] 1.2 Create `scripts/ecg_tools_plugin/tools.py`
+- [x] 1. Plugin skeleton, installer, and smoke script
+  - [x] 1.1 Create `scripts/ecg_tools_plugin/__init__.py`: instantiate `plugin = Plugin()` from `hermes_sdk`; import and re-export the two tool functions decorated with `@plugin.tool()`
+  - [x] 1.2 Create `scripts/ecg_tools_plugin/ecg_plugin_tools.py`
     - Load cache JSON at import time (path from env var or config)
     - `ecgfounder(ecg_id: int) -> dict`: returns `{"avb1": float, "irbbb": float, "std": float}` by reading pre-computed probabilities from the cache for the given `ecg_id`; returns an error string (does not raise) if `ecg_id` does not match the active session ECG; raises `ValueError` naming the ID if `ecg_id` is not in the cache
     - `decide(ecg_id: int, finding: str) -> float`: returns the pre-computed `decide_prob` from the cache for that ECG and finding; same session-mismatch and missing-ID behaviour as `ecgfounder`
     - No calls to Gemini Decision, no hardcoded probabilities; no imports of `ecg_guardian` or `pandas`
     - _Requirements: 1.1, 1.2, 1.4, 1.6, 1.7, 2.10_
-  - [ ] 1.3 Create `scripts/install_plugin.py`: use `shutil.copytree` to copy `scripts/ecg_tools_plugin/` to `%HERMES_HOME%/plugins/ecg_tools`; remove destination first if it exists so the copy is idempotent; no symlinks; print source and destination paths
+  - [x] 1.3 Create `scripts/install_plugin.py`: use `shutil.copytree` to copy `scripts/ecg_tools_plugin/` to `%HERMES_HOME%/plugins/ecg_tools`; remove destination first if it exists so the copy is idempotent; no symlinks; print source and destination paths
     - _Requirements: 2.1, 2.8_
-  - [ ] 1.4 Create `scripts/smoke_hermes.py` (run in Hermes venv)
-    - Builds a fake in-memory cache with distinctive values per finding for `ecg_id=1`: avb1 `ecgfounder_prob=0.81` / `decide_prob=0.77`; irbbb `ecgfounder_prob=0.63` / `decide_prob=0.59`; std `ecgfounder_prob=0.45` / `decide_prob=0.41`
+  - [x] 1.4 Create `scripts/smoke_hermes.py` (run in Hermes venv)
+    - Builds a fake in-memory cache with distinctive values per finding for `ecg_id=1`: avb1 `ecgfounder_prob=0.81` / `decide_prob=0.77`; irbbb `ecgfounder_prob=0.13` / `decide_prob=0.19`; std `ecgfounder_prob=0.24` / `decide_prob=0.28`
     - Sets active session ECG to `ecg_id=1`; creates one `AIAgent` with `skip_memory=True`, `enabled_toolsets=["ecg_tools"]`, all built-in toolsets disabled (`terminal`, `file`, `web`, `browser`, `computer_use`, `memory`), and a stub SKILL.md system prompt
     - Calls `run_conversation`; inspects `result["messages"]` to log which tools were called and the values they returned; parses verdict and `hermes_prob`
     - Prints tools called, returned values, verdict, `hermes_prob`, then prints `PASS` if both tools were called and the response is parseable, else `FAIL`
@@ -31,17 +31,17 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
   - Copy each file to `SKILL.md.orig` in the same directory (immutable originals, never overwritten by the learning loop)
   - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5_
 
-- [ ] 3. `compute_st_mv` in `ecg_guardian/morphology.py`
-  - Add `compute_st_mv(st_values: np.ndarray) -> float | str` at the bottom of `ecg_guardian/morphology.py`
-  - Returns `min(st_values[i] for i in range(12) if LEADS[i] != "aVR")`; returns `"not measurable"` if that minimum is NaN after excluding aVR
-  - Add `tests/test_st_mv.py` with parametric pytest cases: all valid leads, all NaN, one NaN, aVR index correctly excluded
+- [ ] 3. Test for `st_mv`
+  - The calculation is already written, in `measure()` in `scripts/precompute.py`: lowest ST level without aVR, or `"not measurable"`
+  - Still to do: add `tests/test_st_mv.py` with parametric pytest cases: all valid leads, all NaN, one NaN, aVR index correctly excluded
   - _Requirements: 1.9_
 
-- [ ] 4. Precompute cache script
-  - Create `scripts/precompute.py` (project `.venv`)
-  - Accepts `--fold` (non-empty set of `strat_fold` integers) and `--out` (output path) CLI args; raises `ValueError` if fold 10 is in the set without `--final`
-  - Loads PTB-XL metadata for the requested fold (no label columns); raises `ValueError` before writing any cache entry for an out-of-fold ECG ID
-  - Calls `ecg_guardian` for `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv`; calls `compute_st_mv` from `ecg_guardian.morphology` for `st_mv`; calls ECGFounder placeholder (marked `# PLACEHOLDER`) for `ecgfounder_prob`; calls Gemini Decision for `decide_prob`
+- [ ] 4. Precompute cache script (written; `--check` passed on one real ECG; still to do: `--fold 8 --dry-run`)
+  - `scripts/precompute.py` (project `.venv`)
+  - Options: `--check` (one real ECG), `--fold 8`, `9` or `10` (one fold per run), `--dry-run`, `--pos`, `--neg`, `--seed`; fold 10 is refused without `--final`
+  - Output: `results/hermes/cache_fold<N>.json`, or `results/dry_run/` with `--dry-run`
+  - Uses labels only to choose the sample; stops with an error before writing the cache if a saved sample has an out-of-fold ECG ID
+  - Calls `ecg_guardian` for `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv`; computes `st_mv` itself; reads `ecgfounder_prob` from `data/ecgfounder_probs.csv`, or uses 0.5 (marked `# PLACEHOLDER`) with `--dry-run`; calls Gemini Decision for `decide_prob`
   - Writes one JSON cache file containing no label columns (`scp_codes`, `af`, `baseline_drift`, `static_noise`, `burst_noise`, `electrodes_problems`, `extra_beats`, `pacemaker`, `strat_fold` excluded)
   - _Requirements: 7.1, 7.2, 7.5, 7.6, 7.7, 8.1, 8.2_
 
@@ -81,7 +81,7 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
   - _Requirements: 6.1, 6.2, 6.2a, 6.2b, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8_
 
 - [ ] 8. Fold isolation tests and final checkpoint
-  - [ ] 8.1 Add `tests/test_fold_isolation.py`: verify that `precompute.py`'s fold guard raises `ValueError` for out-of-fold ECG IDs; verify cache output contains no label columns
+  - [ ] 8.1 Add `tests/test_fold_isolation.py`: verify that `precompute.py` stops with an error for out-of-fold ECG IDs; verify cache output contains no label columns
     - _Requirements: 7.1, 7.2, 7.6, 7.7_
   - [ ] 8.2 Checkpoint — run full test suite
     - Run `pytest tests/` and confirm all tests pass; fix any failures before closing this task

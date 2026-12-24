@@ -10,7 +10,8 @@ The ECG Hermes Agent adds an agentic decision layer on top of the existing ECG G
 scripts/
   ecg_tools_plugin/   ← Hermes user plugin (Plugin object + two tools)
     __init__.py
-    tools.py
+    ecg_plugin_tools.py
+    plugin.yaml
   precompute.py       ← runs in project .venv; writes label-free JSON cache
   install_plugin.py   ← copies ecg_tools_plugin/ to hermes-home/plugins/ecg_tools
   run_hermes.py       ← drives evaluation of ECGs across folds/findings
@@ -27,7 +28,7 @@ results/
   dry_run/            ← same layout, used when --dry-run is active
 ```
 
-**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, calls `compute_st_mv` from `ecg_guardian.morphology` for each ECG's `st_mv`, calls ECGFounder (placeholder) and Gemini Decision for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
+**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, computes `st_mv` itself (lowest ST level across the 11 leads without aVR), calls ECGFounder (placeholder) and Gemini Decision for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
 
 **`scripts/install_plugin.py`** copies `scripts/ecg_tools_plugin/` to `C:\KIRO-project\hermes-home\plugins\ecg_tools` (`%HERMES_HOME%\plugins\ecg_tools`). No symlinks. Re-run after any edit to the plugin.
 
@@ -36,7 +37,7 @@ results/
 ### `scripts/ecg_tools_plugin/__init__.py`
 Creates `plugin = Plugin()` from `hermes_sdk`; imports and re-exports the two tool functions decorated with `@plugin.tool()`.
 
-### `scripts/ecg_tools_plugin/tools.py`
+### `scripts/ecg_tools_plugin/ecg_plugin_tools.py`
 Houses the two tool functions. The plugin loads the cache JSON at import time (or on first tool call). It imports only the Python standard library, `hermes_sdk`, and `AIAgent` — never `ecg_guardian` or `pandas`.
 
 ### `scripts/run_hermes.py`
@@ -51,8 +52,8 @@ Reads JSONL verdict files for four arms and the fixed fold 9 sample, computes pe
 ### `.hermes/skills/<finding>/SKILL.md`
 One file per finding. Contains: definition, measurements that indicate presence, measurements that indicate absence, and an explicit decision rule. Created with an immutable `.orig` copy.
 
-### `ecg_guardian/morphology.py` (addition)
-Add `compute_st_mv(st_values: np.ndarray) -> float | str` at the bottom. Returns the minimum non-aVR value from a 12-element ST array (aVR is at index `LEADS.index("aVR")`), or `"not measurable"` if that minimum is NaN. Called only by `precompute.py`.
+### `st_mv` in `scripts/precompute.py`
+`measure()` takes the ST level of each lead from `lead_measures` in `ecg_guardian/morphology.py` and keeps the lowest value without aVR, or `"not measurable"` if it cannot be computed. No change to `morphology.py` is needed.
 
 ## Data Models
 
@@ -125,7 +126,7 @@ agent = AIAgent(
 
 ## Learning Loop Flow
 
-1. Initialise `EcgTools` with allowed set `{8}`.
+1. Use the fold 8 cache made by `precompute.py --fold 8`.
 2. Per finding: draw 10 present + 10 absent ECGs from fold 8 (seed configurable, default 42); shuffle.
 3. Run each ECG through the evaluation flow (steps 1–4 above); collect verdicts without disclosing class balance.
 4. Draw or load the fixed fold 9 sample (`fold9_sample_<finding>.json`; 50 present, 100 absent, seed 42).
@@ -156,14 +157,14 @@ Four arms evaluated on the fixed fold 9 sample (`fold9_sample_<finding>.json`):
 
 ## Data Discipline
 
-`EcgTools` enforces fold isolation at construction:
+`scripts/precompute.py` keeps the folds separate:
 
-- Accepts a non-empty `frozenset` of `strat_fold` integers; treated as immutable for the instance lifetime.
-- Loads only rows whose `strat_fold` is in the allowed set.
-- Raises `ValueError` (naming the ID) for any request whose `strat_fold` is not in the set, before returning any data.
-- Excludes all label columns from every return value: `scp_codes`, `af`, `baseline_drift`, `static_noise`, `burst_noise`, `electrodes_problems`, `extra_beats`, `pacemaker`, `strat_fold`.
-- Attempting to construct `EcgTools` with fold 10 in the allowed set raises `ValueError` unless `--final` is present.
-- Learning loop uses allowed set `{8}`; fold 9 validation uses allowed set `{9}`; each is a separate instance.
+- Each run handles exactly one fold (`--fold 8`, `9` or `10`) and writes one cache, `cache_fold<N>.json`.
+- ECGs are drawn only from that fold. Labels are used only to choose the sample.
+- If a saved sample contains an ECG from another fold, the script stops with an error before writing the cache.
+- No label column is written to the cache: `scp_codes`, `af`, `baseline_drift`, `static_noise`, `burst_noise`, `electrodes_problems`, `extra_beats`, `pacemaker`, `strat_fold`.
+- Fold 10 is refused unless `--final` is present.
+- The learning batch uses only the fold 8 cache; validation uses only the fold 9 cache.
 
 ## Correctness Properties
 
@@ -180,7 +181,7 @@ Parametric pytest: `decide` called with an `ecg_id` different from the active se
 **Validates: Requirements 1.6, 1.7**
 
 ### Property 4: `st_mv` computation
-Parametric pytest: 12-element arrays with known min excluding aVR → `st_mv` matches expected value or `"not measurable"`.
+Parametric pytest on `measure()` with fake ST values for 12 leads and a known min excluding aVR → `st_mv` matches expected value or `"not measurable"`.
 **Validates: Requirements 1.9**
 
 ### Property 5: JSONL record completeness
@@ -188,13 +189,13 @@ Unit test: write one `yes` record and one `failed` record → verify `both_tools
 **Validates: Requirements 4.1, 4.3**
 
 ### Property 6: Fold isolation
-Parametric pytest: out-of-fold ECG IDs → `ValueError` before data returned.
+Pytest: a saved sample with an out-of-fold ECG ID → `precompute.py` stops with an error before writing the cache.
 **Validates: Requirements 7.2**
 
 ## Error Handling
 
 - **Missing ECG ID**: `ValueError` with the ID in the message, raised before any data is returned.
-- **Out-of-fold ECG ID**: `ValueError` before any data is returned.
+- **Out-of-fold ECG ID**: `precompute.py` stops with an error before writing the cache.
 - **NaN measurements**: replaced with `"not measurable"` string in the Gemini Decision payload and system prompt; never causes a crash.
 - **Invalid SKILL.md proposal**: treated as a rejected proposal; temp file deleted, production file unchanged.
 - **Failed summary JSON write**: log error with target path and reason, exit with non-zero status.
@@ -205,8 +206,8 @@ Parametric pytest: out-of-fold ECG IDs → `ValueError` before data returned.
 
 All tests use plain `pytest` (no Hypothesis). Tests are small and fast; no ECGFounder model, Gemini API key, or PTB-XL data required.
 
-- `scripts/smoke_hermes.py` — smoke script run in the Hermes venv. Builds a fake in-memory cache with distinctive per-finding values (avb1: ecgfounder_prob=0.81, decide_prob=0.77; irbbb: ecgfounder_prob=0.63, decide_prob=0.59; std: ecgfounder_prob=0.45, decide_prob=0.41). Creates one `AIAgent` with `skip_memory=True`, plugin toolset enabled, all built-in toolsets disabled, and a stub SKILL.md system prompt. Calls `run_conversation`; inspects `result["messages"]` to log which tools were called and their return values; parses verdict and `hermes_prob`; prints PASS or FAIL.
+- `scripts/smoke_hermes.py` — smoke script run in the Hermes venv. Builds a fake in-memory cache with distinctive per-finding values (avb1: ecgfounder_prob=0.81, decide_prob=0.77; irbbb: ecgfounder_prob=0.13, decide_prob=0.19; std: ecgfounder_prob=0.24, decide_prob=0.28). Creates one `AIAgent` with `skip_memory=True`, plugin toolset enabled, all built-in toolsets disabled, and a stub SKILL.md system prompt. Calls `run_conversation`; inspects `result["messages"]` to log which tools were called and their return values; parses verdict and `hermes_prob`; prints PASS or FAIL.
 - `tests/test_tools.py` — unit tests: `ecgfounder` returns the exact cache values for a known ECG ID; `decide` rejects a foreign `ecg_id`; `ecgfounder` rejects an `ecg_id` not in cache.
 - `tests/test_st_mv.py` — parametric tests for `st_mv` computation: all valid leads, all NaN, one NaN, aVR excluded.
 - `tests/test_jsonl.py` — test that `both_tools_called` is present on all rows; `failed` verdict has `hermes_prob: null`; no `escalated_label` in any row.
-- `tests/test_fold_isolation.py` — test that `precompute.py`'s fold guard raises `ValueError` for an out-of-fold ECG ID.
+- `tests/test_fold_isolation.py` — test that `precompute.py` stops with an error for an out-of-fold ECG ID.

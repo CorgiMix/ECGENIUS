@@ -48,8 +48,8 @@ A learning loop lets Hermes propose up to 3 SKILL.md updates per finding after r
 5. THE `scripts/precompute.py` script SHALL send Gemini Decision: `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` and the ECGFounder probabilities, each as a number or `"not measurable"`. A placeholder ECGFounder value SHALL be left out.
 6. THE `decide` Tool SHALL reject any ECG ID other than the one currently being evaluated by the active Hermes session; IF a different ECG ID is passed, THEN THE `decide` Tool SHALL return an error string to Hermes rather than raising an exception.
 7. IF an ECG ID passed to `ecgfounder` or `decide` is not present in the cache loaded at plugin initialisation, THEN THE `ecg_tools` Plugin SHALL raise a `ValueError` with a message naming the missing ID.
-8. IF any of the numeric measurements (`qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv`) is NaN for a given ECG, THEN THE `decide` Tool SHALL pass the string `"not measurable"` for that measurement instead of a number, and both Hermes and Gemini Decision SHALL receive this string in place of the missing value.
-9. THE `decide` Tool SHALL compute `st_mv` as the lowest (most negative) ST deviation across all leads except aVR; IF that value is NaN after excluding aVR, THEN `st_mv` SHALL be passed as `"not measurable"`.
+8. IF any of the numeric measurements (`qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv`) is NaN for a given ECG, THEN `scripts/precompute.py` SHALL write the string `"not measurable"` for that measurement instead of a number, and both Hermes and Gemini Decision SHALL receive this string in place of the missing value.
+9. THE `scripts/precompute.py` script SHALL compute `st_mv` as the lowest (most negative) ST deviation across all leads except aVR; IF that value is NaN after excluding aVR, THEN `st_mv` SHALL be passed as `"not measurable"`.
 
 ### Requirement 2: Hermes Agent Configuration
 
@@ -88,7 +88,7 @@ A learning loop lets Hermes propose up to 3 SKILL.md updates per finding after r
 
 1. WHEN Hermes finishes evaluating one ECG/finding, THE Verdict Output SHALL be appended to a JSONL file with one object per line containing: `ecg_id` (int), `finding` (str), `verdict` (`yes`/`no`/`not_sure`), `hermes_prob` (float from parsing Hermes's text response, in [0, 1]), `ecgfounder_prob` (float read from the cache, NOT from Hermes's text), `decide_prob` (float read from the cache, NOT from Hermes's text), `model` (the Hermes model name string), and `both_tools_called` (bool: true if the tool log shows both `ecgfounder` and `decide` were invoked in this session).
 2. THE Verdict Output File SHALL be written to `results/hermes/<run_name>.jsonl`, where `run_name` is the value supplied by the caller at the start of the run (e.g., via CLI argument or configuration).
-3. WHEN Hermes returns `not_sure` for a finding, THE Verdict Output SHALL record the PTB-XL ground-truth label for that row as `escalated_label` (int, 0 or 1); for rows where the verdict is `yes` or `no`, the `escalated_label` field SHALL be omitted from the object.
+3. THE Verdict Output written by `run_hermes.py` SHALL NOT contain any label. WHEN the verdict is `not_sure`, `learning_loop.py` and `compare.py` SHALL add the PTB-XL ground-truth label for that row as `escalated_label` (int, 0 or 1) in the project `.venv`, after the Hermes run has finished; for all other verdicts the field SHALL be omitted.
 4. WHILE a run is in progress, THE Verdict Output SHALL NOT be read back by Hermes; each object is written after its ECG is evaluated and before the next ECG is evaluated.
 5. IF Hermes's text response cannot be parsed to extract a verdict and probability, THEN `run_hermes.py` SHALL retry the conversation once with the same session; IF the retry also fails, THEN THE Verdict Output SHALL record `verdict` as `"failed"` and `hermes_prob` as `null`, and THE run SHALL continue to the next ECG.
 6. WHEN a run completes, `run_hermes.py` SHALL print the count of ECGs that were recorded as `"failed"` to stdout.
@@ -136,11 +136,11 @@ A learning loop lets Hermes propose up to 3 SKILL.md updates per finding after r
 
 #### Acceptance Criteria
 
-1. THE `precompute.py` script SHALL accept a non-empty set of allowed `strat_fold` integers at construction time and SHALL treat that set as immutable for the lifetime of the run; it SHALL load ECG signals and all non-label columns of `ptbxl_database.csv` only for ECGs whose `strat_fold` value is a member of that set.
-2. IF an ECG ID whose `strat_fold` value is not in the allowed set is requested during precomputation, THEN THE `precompute.py` script SHALL raise a `ValueError` before writing any cache entry for that ECG.
+1. THE `precompute.py` script SHALL handle exactly one fold per run (`--fold`); it SHALL load ECG signals only for ECGs of that fold, and SHALL use labels only to choose the sample.
+2. IF an ECG ID whose `strat_fold` value is not in the allowed set is requested during precomputation, THEN THE `precompute.py` script SHALL stop with an error before writing the cache.
 3. WHEN the learning loop runs, THE Learning Loop SHALL invoke `precompute.py` (or use a cache produced by `precompute.py`) with the allowed set `{8}` and SHALL pass only the ECG IDs from that cache to Hermes.
 4. WHEN fold 9 validation runs, THE Learning Loop SHALL invoke `precompute.py` (or use a cache produced by `precompute.py`) with the allowed set `{9}` and SHALL pass only the ECG IDs from that cache to Hermes.
-5. IF the `--final` CLI flag is absent from the run invocation, THEN THE System SHALL NOT produce a cache with a fold set that contains `10`, and any such attempt SHALL raise a `ValueError`.
+5. IF the `--final` CLI flag is absent from the run invocation, THEN THE System SHALL NOT produce a cache with a fold set that contains `10`, and any such attempt SHALL stop with an error.
 6. THE `precompute.py` script SHALL NOT write any column classified as a label in `ptbxl_database.csv` to the cache, including `scp_codes`, `af`, `baseline_drift`, `static_noise`, `burst_noise`, `electrodes_problems`, `extra_beats`, `pacemaker`, and `strat_fold`.
 7. THE `precompute.py` script SHALL enforce fold isolation: it SHALL NOT include ECGs from folds outside the allowed set in the cache, and it SHALL NOT write any label column to the cache.
 
