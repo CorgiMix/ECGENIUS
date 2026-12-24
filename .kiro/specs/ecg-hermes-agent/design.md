@@ -2,7 +2,7 @@
 
 ## Overview
 
-The ECG Hermes Agent adds an agentic decision layer on top of the existing ECG Guardian pipeline. A Hermes user plugin exposes two tools — `ecgfounder` (placeholder) and `decide` (Jev-backed) — to a Hermes `AIAgent` that evaluates one ECG/finding pair per session. A learning loop refines per-finding SKILL.md files using fold 8 data and validates improvements on a fixed fold 9 sample. A comparison script measures four arms against that fixed sample.
+The ECG Hermes Agent adds an agentic decision layer on top of the existing ECG Guardian pipeline. A Hermes user plugin exposes two tools — `ecgfounder` (placeholder) and `decide` (Gemini Decision-backed) — to a Hermes `AIAgent` that evaluates one ECG/finding pair per session. A learning loop refines per-finding SKILL.md files using fold 8 data and validates improvements on a fixed fold 9 sample. A comparison script measures four arms against that fixed sample.
 
 ## Architecture
 
@@ -27,7 +27,7 @@ results/
   dry_run/            ← same layout, used when --dry-run is active
 ```
 
-**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, calls `compute_st_mv` from `ecg_guardian.morphology` for each ECG's `st_mv`, calls ECGFounder (placeholder) and Jev for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
+**`scripts/precompute.py`** runs in the project `.venv`. Loads PTB-XL signals, calls `ecg_guardian` for measurements, calls `compute_st_mv` from `ecg_guardian.morphology` for each ECG's `st_mv`, calls ECGFounder (placeholder) and Gemini Decision for probabilities. Writes one JSON cache file per allowed fold containing `ecg_id`, `finding`, `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `st_mv`, `rr_cv` (each a float or `"not measurable"`), `ecgfounder_prob`, and `decide_prob`. No label columns written.
 
 **`scripts/install_plugin.py`** copies `scripts/ecg_tools_plugin/` to `C:\KIRO-project\hermes-home\plugins\ecg_tools` (`%HERMES_HOME%\plugins\ecg_tools`). No symlinks. Re-run after any edit to the plugin.
 
@@ -113,11 +113,11 @@ agent = AIAgent(
 - Returns the cached `decide_prob` float directly.
 - Returns an error string to Hermes (does not raise) if `ecg_id` does not match the active session ECG.
 - Raises `ValueError` naming the ID if `ecg_id` is not in the cache at all.
-- No Jev call. All Jev calls are in `precompute.py`.
+- No Gemini Decision call. All Gemini Decision calls are in `precompute.py`.
 
 ## Data Flow — One ECG/Finding Evaluation
 
-1. **`precompute.py`** runs in the project `.venv`: loads PTB-XL signals, calls `ecg_guardian` for measurements, calls ECGFounder (placeholder) and Jev for probabilities, writes cache JSON — no labels.
+1. **`precompute.py`** runs in the project `.venv`: loads PTB-XL signals, calls `ecg_guardian` for measurements, calls ECGFounder (placeholder) and Gemini Decision for probabilities, writes cache JSON — no labels.
 2. **`run_hermes.py`** reads the cache (no `ecg_guardian` import). For each `(ecg_id, finding)`: build system prompt → instantiate `AIAgent` → call `run_conversation` → log which tools were called → parse verdict + `hermes_prob` → take `ecgfounder_prob`/`decide_prob` from cache → append JSONL record.
 3. If response can't be parsed: retry once. If retry fails: record `verdict="failed"`, `hermes_prob=null`, continue.
 4. After all ECGs: print failed-ECG count to stdout.
@@ -145,7 +145,7 @@ Four arms evaluated on the fixed fold 9 sample (`fold9_sample_<finding>.json`):
 | Arm | Probability field |
 |-----|------------------|
 | `ecgfounder_only` | `ecgfounder_prob` |
-| `jev_only` | `decide_prob` |
+| `decision_only` | `decide_prob` |
 | `hermes_before` | `hermes_prob` (run with `.hermes/skills/<finding>/SKILL.md.orig`) |
 | `hermes_after` | `hermes_prob` (run after all accepted learning-loop updates) |
 
@@ -195,7 +195,7 @@ Parametric pytest: out-of-fold ECG IDs → `ValueError` before data returned.
 
 - **Missing ECG ID**: `ValueError` with the ID in the message, raised before any data is returned.
 - **Out-of-fold ECG ID**: `ValueError` before any data is returned.
-- **NaN measurements**: replaced with `"not measurable"` string in the Jev payload and system prompt; never causes a crash.
+- **NaN measurements**: replaced with `"not measurable"` string in the Gemini Decision payload and system prompt; never causes a crash.
 - **Invalid SKILL.md proposal**: treated as a rejected proposal; temp file deleted, production file unchanged.
 - **Failed summary JSON write**: log error with target path and reason, exit with non-zero status.
 - **Placeholder ECGFounder without `--dry-run`**: print error and exit with non-zero status before evaluating any ECG.
@@ -203,7 +203,7 @@ Parametric pytest: out-of-fold ECG IDs → `ValueError` before data returned.
 
 ## Testing Strategy
 
-All tests use plain `pytest` (no Hypothesis). Tests are small and fast; no ECGFounder model, Jev API key, or PTB-XL data required.
+All tests use plain `pytest` (no Hypothesis). Tests are small and fast; no ECGFounder model, Gemini API key, or PTB-XL data required.
 
 - `scripts/smoke_hermes.py` — smoke script run in the Hermes venv. Builds a fake in-memory cache with distinctive per-finding values (avb1: ecgfounder_prob=0.81, decide_prob=0.77; irbbb: ecgfounder_prob=0.63, decide_prob=0.59; std: ecgfounder_prob=0.45, decide_prob=0.41). Creates one `AIAgent` with `skip_memory=True`, plugin toolset enabled, all built-in toolsets disabled, and a stub SKILL.md system prompt. Calls `run_conversation`; inspects `result["messages"]` to log which tools were called and their return values; parses verdict and `hermes_prob`; prints PASS or FAIL.
 - `tests/test_tools.py` — unit tests: `ecgfounder` returns the exact cache values for a known ECG ID; `decide` rejects a foreign `ecg_id`; `ecgfounder` rejects an `ecg_id` not in cache.

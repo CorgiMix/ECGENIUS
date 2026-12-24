@@ -1,4 +1,4 @@
-﻿"""ECG tools plugin for Hermes Agent.
+"""ECG tools plugin for Hermes Agent.
 
 Exposes two tools — ecgfounder and decide — that look up pre-computed
 probabilities from a JSON cache file. No model calls happen inside the
@@ -80,14 +80,14 @@ def ecgfounder(ecg_id: int) -> dict:
 
     probs = _ECGF_CACHE[ecg_id]
     return {
-        "avb1": probs.get("avb1", 0.0),
-        "irbbb": probs.get("irbbb", 0.0),
-        "std": probs.get("std", 0.0),
+        "avb1": probs["avb1"],
+        "irbbb": probs["irbbb"],
+        "std": probs["std"],
     }
 
 
 def decide(ecg_id: int, finding: str) -> float:
-    """Return the pre-computed Jev probability for one ECG/finding pair.
+    """Return the Gemini Decision probability for one ECG/finding pair.
 
     Args:
         ecg_id: The integer ECG ID to look up.

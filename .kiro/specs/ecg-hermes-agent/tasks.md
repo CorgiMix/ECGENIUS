@@ -12,7 +12,7 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
     - Load cache JSON at import time (path from env var or config)
     - `ecgfounder(ecg_id: int) -> dict`: returns `{"avb1": float, "irbbb": float, "std": float}` by reading pre-computed probabilities from the cache for the given `ecg_id`; returns an error string (does not raise) if `ecg_id` does not match the active session ECG; raises `ValueError` naming the ID if `ecg_id` is not in the cache
     - `decide(ecg_id: int, finding: str) -> float`: returns the pre-computed `decide_prob` from the cache for that ECG and finding; same session-mismatch and missing-ID behaviour as `ecgfounder`
-    - No calls to Jev, no hardcoded probabilities; no imports of `ecg_guardian` or `pandas`
+    - No calls to Gemini Decision, no hardcoded probabilities; no imports of `ecg_guardian` or `pandas`
     - _Requirements: 1.1, 1.2, 1.4, 1.6, 1.7, 2.10_
   - [ ] 1.3 Create `scripts/install_plugin.py`: use `shutil.copytree` to copy `scripts/ecg_tools_plugin/` to `%HERMES_HOME%/plugins/ecg_tools`; remove destination first if it exists so the copy is idempotent; no symlinks; print source and destination paths
     - _Requirements: 2.1, 2.8_
@@ -41,7 +41,7 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
   - Create `scripts/precompute.py` (project `.venv`)
   - Accepts `--fold` (non-empty set of `strat_fold` integers) and `--out` (output path) CLI args; raises `ValueError` if fold 10 is in the set without `--final`
   - Loads PTB-XL metadata for the requested fold (no label columns); raises `ValueError` before writing any cache entry for an out-of-fold ECG ID
-  - Calls `ecg_guardian` for `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv`; calls `compute_st_mv` from `ecg_guardian.morphology` for `st_mv`; calls ECGFounder placeholder (marked `# PLACEHOLDER`) for `ecgfounder_prob`; calls Jev for `decide_prob`
+  - Calls `ecg_guardian` for `qrs_ms`, `pr_ms`, `axis_deg`, `v1_late_r`, `rr_cv`; calls `compute_st_mv` from `ecg_guardian.morphology` for `st_mv`; calls ECGFounder placeholder (marked `# PLACEHOLDER`) for `ecgfounder_prob`; calls Gemini Decision for `decide_prob`
   - Writes one JSON cache file containing no label columns (`scp_codes`, `af`, `baseline_drift`, `static_noise`, `burst_noise`, `electrodes_problems`, `extra_beats`, `pacemaker`, `strat_fold` excluded)
   - _Requirements: 7.1, 7.2, 7.5, 7.6, 7.7, 8.1, 8.2_
 
@@ -71,7 +71,7 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
 
 - [ ] 7. Comparison script
   - Create `scripts/compare.py` (project `.venv`)
-  - Reads JSONL verdict files for four arms: `ecgfounder_only` (scores on `ecgfounder_prob`), `jev_only` (scores on `decide_prob`), `hermes_before` (scores on `hermes_prob` using `.hermes/skills/<finding>/SKILL.md.orig`), `hermes_after` (scores on `hermes_prob` after all accepted learning-loop updates)
+  - Reads JSONL verdict files for four arms: `ecgfounder_only` (scores on `ecgfounder_prob`), `decision_only` (scores on `decide_prob`), `hermes_before` (scores on `hermes_prob` using `.hermes/skills/<finding>/SKILL.md.orig`), `hermes_after` (scores on `hermes_prob` after all accepted learning-loop updates)
   - Adds `escalated_label` via label join in the project venv; scores all four fold 9 arms exclusively on the fixed fold 9 sample (`fold9_sample_<finding>.json`)
   - Computes per-finding AUROC with 1000-resample bootstrap CI via `bootstrap_ci` from `scripts/run_feasibility.py`; outputs columns: `arm`, `finding`, `auroc`, `auroc_lo`, `auroc_hi`, `n_pos`, `escalation_rate`, `mistakes_avoided`
   - Writes `results/hermes/comparison_fold9.csv`
@@ -90,7 +90,7 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
 
 - Each task references specific requirements for traceability
 - `run_hermes.py` and the plugin run in the Hermes Python 3.14 venv; all other scripts run in the project Python 3.15 venv — these two environments cannot share imports
-- All ECGFounder calls use the `# PLACEHOLDER` implementation in `precompute.py` until the real model is available; the plugin reads pre-computed values from the cache and never calls ECGFounder or Jev
+- All ECGFounder calls use the `# PLACEHOLDER` implementation in `precompute.py` until the real model is available; the plugin reads pre-computed values from the cache and never calls ECGFounder or Gemini Decision
 - `escalated_label` is never written by `run_hermes.py`; it is added in the project venv by `learning_loop.py` and `compare.py` via a label join after subprocess completion
 - Fold 10 is sealed: no cache, no run, no output unless `--final` is explicitly passed
 
