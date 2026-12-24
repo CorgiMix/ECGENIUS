@@ -1,0 +1,6 @@
+name: ecg_tools
+version: 0.1.0
+description: ECGFounder and Jev probabilities for one ECG, read from a label-free cache.
+provides_tools:
+  - ecgfounder
+  - decide
