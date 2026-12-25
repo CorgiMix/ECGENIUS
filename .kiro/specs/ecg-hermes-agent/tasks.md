@@ -36,7 +36,7 @@ Implement the agentic decision layer on top of the existing ECG Guardian pipelin
   - Still to do: add `tests/test_st_mv.py` with parametric pytest cases: all valid leads, all NaN, one NaN, aVR index correctly excluded
   - _Requirements: 1.9_
 
-- [ ] 4. Precompute cache script (written; 17 findings; `--check` passed with the old 3 findings; still to do: `--check` again, then `--fold 8 --dry-run`)
+- [x] 4. Precompute cache script (17 findings; fold 8 dry run done on 25 December 2026: 315 ECGs, placeholder ECGFounder values)
   - `scripts/precompute.py` (project `.venv`)
   - Options: `--check` (one real ECG), `--fold 8`, `9` or `10` (one fold per run), `--dry-run`, `--pos`, `--neg`, `--seed`; fold 10 is refused without `--final`
   - Output: `results/hermes/cache_fold<N>.json`, or `results/dry_run/` with `--dry-run`
