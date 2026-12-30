@@ -1,4 +1,6 @@
-"""ECG pre-processing for the models that read the raw signal (CNN from scratch, ECGFounder).
+"""ECG pre-processing for the models that read the raw signal.
+
+The CNN from scratch uses steps 1-4 below. ECGFounder uses its own steps (founder_preprocess, at the end).
 
 Steps, in order:
   1. High-pass filter at 0.5 Hz: removes baseline wander (the slow up-and-down movement of the line,
@@ -14,7 +16,7 @@ Signals are arrays of shape (n_ecgs, n_samples, 12), leads in the PTB-XL order (
 """
 
 import numpy as np
-from scipy.signal import butter, iirnotch, sosfiltfilt, filtfilt
+from scipy.signal import butter, filtfilt, iirnotch, medfilt, sosfiltfilt
 
 
 def highpass(x: np.ndarray, fs: float, cutoff: float = 0.5, order: int = 2) -> np.ndarray:
@@ -47,3 +49,25 @@ def lead_stats(x_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def standardize(x: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
     return ((x - mean) / std).astype(np.float32)
+
+
+def founder_preprocess(x: np.ndarray, fs: int = 500) -> np.ndarray:
+    """ECGFounder's own pre-processing, copied step by step from its dataset.py / util.filter_bandpass.
+    The authors say the weights only work well with exactly these steps.
+
+    x: one ECG, shape (5000, 12) at 500 Hz, PTB-XL lead order (the same order ECGFounder expects).
+    Returns shape (12, 5000).
+      1. 50 Hz notch filter (power line).
+      2. Band-pass 0.67-40 Hz (Butterworth, order 4, zero-phase).
+      3. Baseline removal: subtract a 0.4 s median filter of the signal.
+      4. z-score over the whole ECG (one mean and one std for all 12 leads together, not per lead).
+    """
+    s = np.nan_to_num(x.T.astype(np.float64))
+    b, a = iirnotch(50, 30, fs)
+    s = filtfilt(b, a, s, axis=-1)
+    b, a = butter(N=4, Wn=[0.67, 40], btype="bandpass", fs=fs)
+    s = filtfilt(b, a, s, axis=-1)
+    k = int(0.4 * fs) + 1
+    k += 1 - k % 2                                   # odd kernel size
+    s = s - np.stack([medfilt(c, kernel_size=k) for c in s])
+    return ((s - s.mean()) / (s.std() + 1e-8)).astype(np.float32)

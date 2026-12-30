@@ -13,6 +13,8 @@ load_dotenv(PROJECT_DIR / ".env", override=True)
 PTBXL_DIR = Path(os.environ.get("PTBXL_DIR", "C:/data/ptb-xl"))
 CACHE_DIR = Path(os.environ.get("ECG_CACHE_DIR", "C:/data/ecg-guardian-cache"))
 RESULTS_DIR = PROJECT_DIR / "results"
+# ECGFounder: clone of github.com/PKUDigitalHealth/ECGFounder in <dir>/repo, weights in <dir>/12_lead_ECGFounder.pth
+ECGFOUNDER_DIR = Path(os.environ.get("ECGFOUNDER_DIR", Path.home() / "data" / "ecgfounder"))
 
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
 FS_LO, FS_HI = 100, 500          # model signals / quality signals
