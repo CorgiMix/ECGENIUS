@@ -5,7 +5,7 @@
 
 model:
   provider: gemini
-  default: gemini-4-hydrogen              # Gemini 4 for the agent; explicit ID for reproducibility
+  default: gemini-helium                  # reads the ECGs; same price as gemini-4-hydrogen
   base_url: https://generativelanguage.googleapis.com/v1beta
 
 auth:
@@ -32,10 +32,15 @@ auxiliary:
   background_review:
     # No background "learn from this conversation" pass during ECG runs.
     enabled: false
+tools:
+  tool_search:
+    enabled: "off"                      # otherwise Hermes hides our tools behind a search tool
+
 plugins:
   # Only the Google provider plugin; no messaging bridges (mobile app, QQ, WeChat) in a medical PoC.
   enabled:
     - google
+    - ecg_tools                         # our two ECG tools (scripts/ecg_tools_plugin)
   disabled:
     - google_chat-platform
     - hermes-mobile-app-connector

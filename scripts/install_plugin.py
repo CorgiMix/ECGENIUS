@@ -1,4 +1,4 @@
-﻿"""Copy the ECG tools plugin to %HERMES_HOME%/plugins/ecg_tools.
+"""Copy the ECG tools plugin to %HERMES_HOME%/plugins/ecg_tools.
 
 Run this script from the workspace root whenever the plugin files change:
     python scripts/install_plugin.py
@@ -10,7 +10,7 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 SRC = WORKSPACE / "scripts" / "ecg_tools_plugin"
-HERMES_HOME = Path(os.environ.get("HERMES_HOME", r"C:\KIRO-project\hermes-home"))
+HERMES_HOME = Path(os.environ.get("HERMES_HOME", WORKSPACE / ".hermes"))
 DST = HERMES_HOME / "plugins" / "ecg_tools"
 
 

@@ -51,8 +51,8 @@ def clean(v, digits: int):
 
 
 def measure(row) -> dict:
-    peaks = r_peaks(read_record(row.filename_lr))
     x = read_record(row.filename_hr)
+    peaks = r_peaks(read_record(row.filename_lr), x)          # beat times in 500 Hz samples
     rhythm, leads = rhythm_window_features(peaks, 0, 10), lead_measures(x, peaks)
     n_early, early_sim = early_beat_shape(x, peaks)
     raw = {**rhythm, **morphology(x, peaks), **({} if leads is None else structure_panel.numbers(leads)),
