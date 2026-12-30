@@ -1,7 +1,8 @@
 # ECG Guardian: Hermes ECG agent (branch Lauren_a)
 
 This file tells Claude Code what was decided before this session. Read it first, then the plan in
-`.kiro/specs/ecg-hermes-agent/` (requirements.md, design.md, tasks.md).
+`.kiro/specs/ecg-guardian/` (requirements.md, design.md, tasks.md). The plan changed on 30 December 2026: where this
+file and the spec disagree, follow the spec.
 
 ## How to talk to Lauren
 - She is new to coding. Use short, simple English. One small step at a time.
