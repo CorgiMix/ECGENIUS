@@ -45,3 +45,8 @@ def bootstrap_diff(score_a, score_b, error, metric=aurc, n=2000, seed=0) -> tupl
             continue
         diffs.append(metric(a[i], e[i]) - metric(b[i], e[i]))
     return float(metric(a, e) - metric(b, e)), *map(float, np.percentile(diffs, [2.5, 97.5]))
+
+
+def aurocs(y: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """AUROC of each column (finding); uncertain labels (NaN) are left out."""
+    return np.array([roc_auc_score(y[k, j], p[k, j]) for j in range(y.shape[1]) for k in [~np.isnan(y[:, j])]])
