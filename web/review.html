@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Hermes review agent, live</title>
+<style>
+:root{color-scheme:light;--page:#f5f5f3;--card:#fff;--ink:#191919;--soft:#666;--line:#e2e2df;--wash:#f5f5f3;--s1:#257de0;--good:#0aac23;--bad:#dc3c3d;--add:#e5f6e7;--del:#fbe7e7}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#101010;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#303030;--wash:#222;--s1:#338ced;--add:#16301a;--del:#3a1d1d}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:15px/1.45 system-ui,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:baseline;padding:18px 24px 12px}h1{font-size:20px;margin:0;font-weight:650}header .n{color:var(--soft)}header b{color:var(--ink);font-variant-numeric:tabular-nums}
+#off{color:var(--bad)}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:16px;padding:0 24px 24px;align-items:start}
+.card{background:var(--card);border-radius:12px;padding:18px;min-width:0}h2{font-size:17px;margin:0;font-weight:650}.sub{color:var(--soft);font-size:13px;margin:2px 0 12px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-size:13px;color:var(--soft)}.steps div{border-top:3px solid var(--line);padding-top:5px}.steps .on{border-color:var(--s1);color:var(--ink);font-weight:600}.steps .past{border-color:var(--s1)}
+.now{margin:12px 0 6px;min-height:44px}.bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--s1);transition:width .25s}
+h3{font-size:13px;font-weight:600;margin:18px 0 6px}svg{display:block;width:100%;height:auto;overflow:visible}svg text{fill:var(--soft);font-size:12px}svg .v{fill:var(--ink);font-weight:600}
+.live{background:var(--wash);border-radius:8px;padding:10px 12px;height:210px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Consolas,monospace}.live .t{color:var(--soft)}
+.round{border-top:1px solid var(--line);padding:12px 0 4px}.round p{margin:4px 0}.verdict{font-weight:600}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.cases{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.cases span{font-size:12px;border-radius:5px;padding:2px 6px;background:var(--wash);font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}th{text-align:left;color:var(--soft);font-weight:400}td,th{padding:3px 8px 3px 0}details{margin:6px 0}summary{cursor:pointer;color:var(--soft);font-size:13px}pre{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.5 ui-monospace,Consolas,monospace}pre div{padding:0 6px;border-radius:3px;min-height:1em}.a{background:var(--add)}.d{background:var(--del);text-decoration:line-through}
+.final{background:var(--wash);border-radius:8px;padding:10px 12px;margin-top:12px}.final p{margin:4px 0}#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);border-radius:6px;padding:6px 9px;font-size:13px;display:none;z-index:9}
+:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;padding:0 24px 16px}.sum b{display:block;font-size:26px;font-variant-numeric:tabular-nums}.sum p{margin:0;color:var(--soft)}
+.arm{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}.arm h3{margin:0 0 4px}.arm p{margin:4px 0}.look{list-style:none;padding:0;margin:6px 0;font-size:13px}.look li{margin:3px 0}main .live{height:auto;max-height:130px;min-height:0}.wait{opacity:.6}
+</style></head><body>
+<header><h1>Hermes checks ECG reports</h1><span class="n" id="state">Waiting for the run to start</span><span class="n">Hermes <b id="ch">$0.00</b></span><span class="n">Decision 2 <b id="cd">$0.00</b></span><span class="n" id="limit"></span><span id="off" hidden>Connection lost, trying again</span></header>
+<div class="sum" id="sum"></div><main id="main"></main>
+<script>
+const $=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e},id=x=>document.getElementById(x);let C={},next=0,done=false
+const NAME={single:"Without the loop: one answer from the report",loop:"With the loop: measure again, check, fix",code:"Simple code rules"},WHAT={heart_rate:"heart rate",axis:"heart axis",qrs_width:"QRS width",limb_leads:"limb leads",chest_leads:"chest leads",lead:"lead"},PROB={none:"No problem found",heart_rate:"Wrong heart rate",axis:"Wrong heart axis",qrs_width:"Wrong QRS width",arm_leads_swapped:"Arm cables swapped",bad_lead:"Bad lead",other:"Another problem"}
+function totals(){const s=id("sum");s.replaceChildren();for(const a of["single","loop","code"]){const v=Object.values(C).filter(c=>c.score[a]),b=v.filter(c=>c.kind!="clean"),g=v.filter(c=>c.kind=="clean"),d=$("div","card");d.append($("p",0,NAME[a]),$("b",0,`${b.filter(c=>c.score[a].found).length} of ${b.length} errors found`),$("p",0,`${g.filter(c=>c.score[a].alarm).length} false alarms in ${g.length} good reports`));s.append(d)}}
+const mark=(ok,t)=>{const p=$("p","verdict"),d=$("span","dot");d.style.background=ok?"var(--good)":"var(--bad)";p.append(d,t);return p}
+function arm(c,a){if(c.arms[a])return c.arms[a];const r=$("div","arm"),o={r};r.append($("h3",0,NAME[a]));o.look=r.appendChild($("ul","look"));o.live=r.appendChild($("div","live",""));o.end=r.appendChild($("div"));c.root.append(r);return c.arms[a]=o}
+function on(e){if(!e.disease){if(e.kind=="run"){id("state").textContent="Running";id("limit").textContent="Limit $"+e.max_cost.toFixed(2);for(const k of e.cases){const r=$("section","card wait"),d=$("details");r.append($("h2",0,k.id[0].toUpperCase()+k.id.slice(1)+": "+k.finding),$("p","sub","Planted: "+k.planted));d.append($("summary",0,"The report Hermes gets"),$("pre",0,k.report));r.append(d);id("main").append(r);C[k.id]={root:r,kind:k.kind,arms:{},score:{}}}totals()}
+  if(e.kind=="cost"){id("ch").textContent="$"+e.hermes.toFixed(2);id("cd").textContent="$"+e.decision.toFixed(2)}if(e.kind=="done"){done=true;id("state").textContent="Finished"}return}
+ const c=C[e.disease];if(!c)return;if(e.kind=="code"){c.root.querySelector(".skip")?.remove();c.score.code=e;c.root.classList.remove("wait");totals();return}if(e.kind=="skipped"){c.root.append($("p","sub skip","Not run, to stay within the cost limit"));return}if(e.kind=="stopped"){c.root.append(mark(false,"Stopped: "+e.why));return}
+ const o=arm(c,e.arm);switch(e.kind){case"delta":o.live.append(e.text);o.live.scrollTop=o.live.scrollHeight;break
+ case"looked":{const d=$("details"),l=$("li");d.append($("summary",0,"Measured again: "+WHAT[e.what]+(e.what=="lead"?" "+e.lead:"")),$("pre",0,e.result));l.append(d);o.look.append(l);break}
+ case"checker":{const l=$("li");l.append(mark(false,"Checker sent it back"),...e.problems.map(p=>$("p",0,p)));o.look.append(l);o.live.textContent="";break}
+ case"answer":o.last=e;break
+ case"scored":{c.score[e.arm]=e;o.live.remove();const v=o.last;o.end.append(mark(e.found,(v?PROB[v.problem]+(v.lead?" ("+v.lead+")":"")+(v.corrected_value!=null?", corrected to "+v.corrected_value:""):"No usable answer")+(e.found?"":c.kind=="clean"?", a false alarm":", missed the planted error")));if(v)o.end.append($("p",0,v.reason),$("p","sub",v.note));totals()}}}
+async function poll(){try{const r=await fetch("/events?from="+next),s=+r.headers.get("X-Start");if(s<next){C={};id("main").replaceChildren();done=false}const t=await r.text();next=+r.headers.get("X-Next");for(const l of t.split("\n"))if(l)on(JSON.parse(l));id("off").hidden=true}catch(e){console.error(e);id("off").hidden=false}setTimeout(poll,done?2000:300)}poll()
+</script></body></html>
